@@ -1,0 +1,8 @@
+{
+  "version": "1.1.1",
+  "integrity": "sha512-SXHcdZDBOAcmVA93UPElHU1e3BaEDlz+SujcIlMtzqvyqrKKS76BGn/sx+JRuYlR3ALccor4rVpLdQgGejk1+Q==",
+  "sha": "85e36df710ca45b65f9dcb8814fda0b4fd43f93a",
+  "workflowSha256": "65c29ad464109a18864fa50bd4881ed1052c1f3a49cbad451f2d2ad25fa0729d",
+  "acceptedBy": "PulseFeed Q001.1 qualified artifact manifest",
+  "acceptedAt": "2026-12-26T10:21:30.819724+00:00"
+}
