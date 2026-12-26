@@ -7,7 +7,7 @@
 #
 # Молчание — штатное состояние. Issue заводится ТОЛЬКО когда что-то сдвинулось с нуля;
 # ежедневный отчёт «всё по-прежнему ноль» — это шум, который приучает не читать письма.
-# Ряд наблюдений пишется всегда, в data/demand.jsonl, независимо от тревог.
+# Ряд наблюдений пишется всегда, в data/demand-observations-v2.jsonl, независимо от тревог.
 name: demand-monitor
 
 on:
@@ -55,63 +55,27 @@ jobs:
             // чтобы держаться в каталоге Bazaar, и путать это с покупателем — обманывать себя.
             const HOT = "0x3a4c3ab6ebf872f500010c81ce2d75ec0da37305";
             const LEDGER = "0x7f5f784ba98cecfc0ba4336f0e48222a3d4d69a8";
-            const j = async (u, o) => { try { const r = await fetch(u, o); return r.ok ? await r.json() : null; } catch { return null; } };
+            const j = async (u, o) => { try { const r = await fetch(u, {...o, signal:AbortSignal.timeout(20000)}); return r.ok ? await r.json() : null; } catch { return null; } };
 
             const out = { date: new Date().toISOString().slice(0, 10) };
             const alerts = [];
-            // Уже сообщённые платежи. Без этого один и тот же платёж поднимает тревогу
-            // каждый день, пока не выйдет из окна выборки — 06.08 и 07.08 пришли две
-            // одинаковые тревоги про один перевод от 04.08. Сторож, повторяющий одно и то
-            // же ежедневно, перестают читать, и тогда он не сработает и на настоящем.
-            const SEEN = "data/demand-seen.json";
-            let seen = { txs: [] };
-            try { if (existsSync(SEEN)) seen = JSON.parse(readFileSync(SEEN, "utf8")); } catch { }
-            const seenTx = new Set(seen.txs || []);
-
             // ── A. Платящие сигналы
             // Ключ — ЗАГОЛОВКОМ, не в строке запроса: 23.09.2026 нашли его в четырёх ротированных
             // журналах Caddy (query-строка пишется в access-log целиком). Сервер принимает x-demand-key.
             const f = await j("https://pulsefeed.dev/_demand?days=14", { headers: { "x-demand-key": process.env.DEMAND_KEY } });
-            if (f) {
-              const pw = f.paywall || {};
-              out.total = f.total; out.paid = f.paid;
-              out.attempts = pw.attempts; out.impressions = pw.impressions;
-              const ua = Object.keys(pw.payingUa || {});
-              out.payingUa = ua;
-              // ПО UA ТРЕВОГУ НЕ ПОДНИМАЕМ. Настоящий покупатель (04.08) пришёл с UA "node" —
-              // тем же, что у нашего keepalive, — то есть признак не различает нас и его.
-              // Зато он ловил любой посторонний curl: две ложные тревоги 06–07.08 подняты
-              // моим же проверочным запросом. Единственный надёжный признак оплаты —
-              // расчёт в цепочке, он ниже. UA оставляем в отчёте как справку.
-              out.payingUaNonNode = ua.filter(k => k !== "node");
+            const count = n=> Number.isSafeInteger(n) && n>=0;
+            if (count(f?.total) && count(f?.paywall?.attempts) && count(f?.paywall?.impressions)) {
+              out.total = f.total; out.attempts = f.paywall.attempts; out.impressions = f.paywall.impressions;
             } else { out.funnelError = true; }
 
-            const tx = await j(`https://base.blockscout.com/api/v2/addresses/${LEDGER}/token-transfers?type=ERC-20`);
-            if (tx?.items) {
-              const inbound = tx.items.filter(i => (i.to?.hash || "").toLowerCase() === LEDGER);
-              const ext = inbound.filter(i => (i.from?.hash || "").toLowerCase() !== HOT);
-              out.transfersIn = inbound.length; out.transfersExternal = ext.length;
-              // Пылевые переводы — отравление адреса, а не платёж. Порог — половина самого дешёвого
-              // платного роута ($0.004 за /trust → 0.002 USDC): ровно 0.001 USDC пришло 21.09.2026 от
-              // 0x6777E11f… без единой записи о расчёте на сервере и было объявлено «новым платежом».
-              // В июле три таких «прихода» по 0.000012 USDC пришли с адреса-двойника нашего кошелька.
-              // ⛔ Контракт токена проверяется ПЕРВЫМ. 23.09.2026 на нашем адресе нашёлся «перевод»
-              // 12.003733 UႽDC (грузинская буква вместо S) от контракта 0xf141d2ce… — чужой контракт
-              // печатает событие с нашим адресом. Без этой проверки монитор объявил бы такой перевод
-              // внешним платежом в USDC и соврал бы в заголовке issue.
-              const USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
-              const usdcOnly = ext.filter(i => String(i.token?.address_hash || i.token?.address || "").toLowerCase() === USDC);
-              out.transfersExternalFakeToken = ext.length - usdcOnly.length;
-              const real = usdcOnly.filter(i => Number(i.total?.value || 0) / 1e6 >= 0.002);
-              out.transfersExternalReal = real.length;
-              const fresh = real.filter(i => !seenTx.has(i.transaction_hash || i.tx_hash || i.hash));
-              if (fresh.length) {
-                const sum = fresh.reduce((s, i) => s + Number(i.total.value) / 1e6, 0);
-                alerts.push(`🎉 НОВЫЙ ВНЕШНИЙ ПЛАТЁЖ: ${fresh.length} перевод(ов) на ${sum.toFixed(4)} USDC от ${[...new Set(fresh.map(i => i.from.hash))].join(", ")}`);
-                for (const i of fresh) seenTx.add(i.transaction_hash || i.tx_hash || i.hash);
-              }
-              out.externalPaymentsKnown = seenTx.size;
-            } else { out.chainError = true; }
+            const {externalTransfers} = await import("./.github/scripts/transfer-observation.cjs");
+            try {
+              out.transfers = await externalTransfers(cursor=>{const q=new URLSearchParams({...cursor,type:"ERC-20"});
+                return j(`https://base.blockscout.com/api/v2/addresses/${LEDGER}/token-transfers?${q}`);}, LEDGER,[HOT,LEDGER]);
+              if(out.transfers.candidateTransfers)alerts.push("Внешние переводы USDC в окне. Продажи сверяет отдельный сторож квитанций.");
+            } catch {out.transfers={status:"unavailable",candidateTransfers:null,sales:null};alerts.push("Сверка переводов недоступна или неполна.");}
+            if(out.funnelError) alerts.push("Данные воронки недоступны.");
+            out.salesAuthority="private daily gateway + chain + receipt reconciliation; no sales count in this public monitor";
 
             // ── B. Внимание к публикациям
             for (const p of ["pulsefeed-x402-guard", "pulsefeed-x402-mcp", "pulsefeed-x402-ai-tools"]) {
@@ -121,7 +85,7 @@ jobs:
             const hf = await j("https://huggingface.co/api/datasets/Nikolife/pulsefeed-x402-security");
             out.hfDownloads = hf?.downloads ?? null; out.hfLikes = hf?.likes ?? null;
             // Лайк ставит человек, скачивание — чаще индексатор. Поэтому тревога только на лайк.
-            if ((hf?.likes ?? 0) > 0) alerts.push(`👀 У датасета на HuggingFace появился лайк (${hf.likes}) — первый человеческий сигнал`);
+            if ((hf?.likes ?? 0) > 0) alerts.push(`👀 У датасета на HuggingFace появился лайк (${hf.likes})`);
 
             const repo = JSON.parse(process.env.REPO_JSON || "{}");
             out.stars = repo.stargazers_count ?? null; out.forks = repo.forks_count ?? null;
@@ -140,13 +104,12 @@ jobs:
             if (out.health !== "up") alerts.push(`🔴 Сервис отвечает статусом «${out.health}»`);
 
             mkdirSync("data", { recursive: true });
-            writeFileSync(SEEN, JSON.stringify({ txs: [...seenTx] }, null, 1) + "\n");
-            const path = "data/demand.jsonl";
+            const path = "data/demand-observations-v2.jsonl";
             const prev = existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse) : [];
             writeFileSync(path, [...prev.filter(p => p.date !== out.date), out].map(o => JSON.stringify(o)).join("\n") + "\n");
 
             console.log(JSON.stringify(out));
-            const summary = `воронка: попыток ${out.attempts ?? "?"}, платящих UA ${JSON.stringify(out.payingUa ?? [])} | ончейн внешних ${out.transfersExternalReal ?? "?"} | npm mcp ${out.npm_pulsefeedxmcp ?? "?"} | HF ${out.hfDownloads ?? "?"}/${out.hfLikes ?? "?"} лайков | звёзд ${out.stars ?? "?"} | сервис ${out.health}`;
+            const summary = `воронка: попыток ${out.attempts ?? "?"}, учёт покупателей отдельно по квитанциям | ончейн внешних ${out.transfers.candidateTransfers ?? "?"} | npm mcp ${out.npm_pulsefeedxmcp ?? "?"} | HF ${out.hfDownloads ?? "?"}/${out.hfLikes ?? "?"} лайков | звёзд ${out.stars ?? "?"} | сервис ${out.health}`;
             appendFileSync(process.env.GITHUB_OUTPUT, [
               `summary=${summary}`,
               `alert=${alerts.length ? "true" : "false"}`,
@@ -162,23 +125,20 @@ jobs:
       # который указывает provenance наших npm-пакетов. Через env значение приходит
       # переменной и шеллом не разбирается.
       - name: Commit the observation
+        id: store
         env:
           SUMMARY: ${{ steps.m.outputs.summary }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/demand.jsonl data/demand-seen.json
+          git add data/demand-observations-v2.jsonl
           # Пуш с подтягиванием и повтором. Все шесть сторожей пишут в один и тот же
           # репозиторий, и при совпадении по времени push падает по конфликту — а он стоит
           # ПЕРЕД шагом тревоги, то есть неудачная запись данных глушила само оповещение.
           # Ради этого же ниже стоит `if: always()`: тревога не должна зависеть от того,
           # удалось ли сохранить ряд наблюдений.
           git diff --staged --quiet || git commit -m "demand: $SUMMARY"
-          for i in 1 2 3; do
-            git pull --rebase -q origin master 2>/dev/null || true
-            git push -q origin HEAD && break
-            sleep $((i * 5))
-          done
+          sh .github/scripts/observation-push.sh
 
       # ВНИМАНИЕ. Значения шагов передаются через env, а НЕ через ${{ }} внутри run.
       # Подстановка ${{ }} происходит ДО запуска шелла — она вклеивает текст прямо в скрипт,
@@ -187,20 +147,22 @@ jobs:
       # оплатой, и UA уезжал в payingUa. Раннер имеет contents:write на репозиторий, на
       # который указывает provenance наших npm-пакетов. Через env значение приходит
       # переменной и шеллом не разбирается.
-      - name: Raise the flag only when something moved off zero
-        if: always() && steps.m.outputs.alert == 'true'
+      - name: Alert on new observations, unavailable sources or failed persistence
+        if: always() && (steps.m.outputs.alert == 'true' || steps.store.outcome == 'failure' || steps.m.outcome == 'failure')
         env:
           SUMMARY: ${{ steps.m.outputs.summary }}
           DETAIL: ${{ steps.m.outputs.detail }}
+          STORE_STATUS: ${{ steps.store.outcome }}
+          MEASURE_STATUS: ${{ steps.m.outcome }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          BODY=$(printf 'Что-то сдвинулось с нуля.\n\n%s\n\n---\nЗамер: %s\n\nРяд наблюдений: `data/demand.jsonl`.\n' \
-            "$DETAIL" "$SUMMARY")
+          BODY=$(printf 'Состояние наблюдений PulseFeed.\n\n%s\n\n---\nЗамер: %s\n\nРяд наблюдений: `data/demand-observations-v2.jsonl`.\n' \
+            "$DETAIL (measure=$MEASURE_STATUS, store=$STORE_STATUS)" "$SUMMARY")
           N=$(gh issue list -R "$REPO" --state open --label demand --limit 1 --json number --jq '.[0].number // empty')
           if [ -n "$N" ]; then
             gh issue comment -R "$REPO" "$N" --body "$BODY"
           else
             gh label create -R "$REPO" demand --color FBCA04 --description "A demand or attention signal moved off zero" 2>/dev/null || true
-            gh issue create -R "$REPO" --title "demand: сигнал сдвинулся с нуля" --label demand --body "$BODY"
+            gh issue create -R "$REPO" --title "demand: результат проверки наблюдений" --label demand --body "$BODY"
           fi
