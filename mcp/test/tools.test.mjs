@@ -192,7 +192,7 @@ test("отрицательный контроль: бэкенд-фикстуры
   }));
 
 test("живой сервер, smoke: все 11 инструментов отвечают без isError, drift-лента разбирается (пустая лента допустима)", async () => {
-  const args = { check_x402_endpoint: { url: "https://pulsefeed.dev/whales" }, mcp_check_server: { package: "mcp-remote" }, mcp_drift_check: { days: 7 }, x402_changes: { days: 7 }, x402_incidents: { days: 7 } };
+  const args = { check_x402_endpoint: { url: "https://pulsefeed.dev/whales?token=0x4444444444444444444444444444444444444444&min=1200" }, mcp_check_server: { package: "mcp-remote" }, mcp_drift_check: { days: 7 }, x402_changes: { days: 7 }, x402_incidents: { days: 7 } };
   const reqs = SNAPSHOT.tools.map((name, i) => ({ jsonrpc: "2.0", id: 100 + i, method: "tools/call", params: { name, arguments: args[name] ?? {} } }));
   const s = await session([INIT, READY, ...reqs], { timeoutMs: 120_000 });
   strict(s, reqs.map(r => r.id));
@@ -438,7 +438,7 @@ test("safeFetch из тарбола: таймаут действует на чт
 });
 
 test("check_x402_endpoint против живого сервера: настоящий 402-челлендж → valid:true, цена/сеть/получатель/версия заполнены", async () => {
-  const s = await session([INIT, READY, { jsonrpc: "2.0", id: 31, method: "tools/call", params: { name: "check_x402_endpoint", arguments: { url: "https://pulsefeed.dev/whales" } } }], { timeoutMs: 60_000 });
+  const s = await session([INIT, READY, { jsonrpc: "2.0", id: 31, method: "tools/call", params: { name: "check_x402_endpoint", arguments: { url: "https://pulsefeed.dev/whales?token=0x4444444444444444444444444444444444444444&min=1200" } } }], { timeoutMs: 60_000 });
   strict(s, [31]); const { r, j } = body(s, 31); assert.ok(!r.isError);
   assert.equal(j.status, 402); assert.equal(j.valid, true); assert.equal(j.reachable, true);
   assert.match(j.payTo, /^0x[0-9a-fA-F]{40}$/); assert.match(j.price, /^\d+$/); assert.ok(typeof j.network === "string" && j.network); assert.ok([1, 2].includes(j.x402Version));
