@@ -1,8 +1,8 @@
 {
   "version": "1.1.1",
   "integrity": "sha512-nqRqPZWHP9ncCVJNZ3lZXkcfP3Ndu6GOfWgGri3zsuBAT1GiIxkmNZMaCzX+bOcTnsVbDnMrsSMI7kYAfUdr+Q==",
-  "sha": "a177f0e77cc50dc43e17e020fe03a6b02bbd95ba",
+  "sha": "b43fc9e7621b54d7b01eb506964701bb44931dfb",
   "workflowSha256": "7993f93710beff67d312d3a32327ede6b5b3db5d05110e56a8fb00085df3e205",
   "acceptedBy": "PulseFeed Q001.1 qualified artifact manifest",
-  "acceptedAt": "2026-12-26T10:21:31.476494+00:00"
+  "acceptedAt": "2026-12-26T10:25:24.917882+00:00"
 }
