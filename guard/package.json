@@ -1,6 +1,6 @@
 {
   "name": "pulsefeed-x402-guard",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Safety guard for x402 agent payments — verify an endpoint with PulseFeed before paying, and block dead / scam / risky x402 services automatically. ESM and CommonJS.",
   "type": "module",
   "main": "./dist/index.cjs",

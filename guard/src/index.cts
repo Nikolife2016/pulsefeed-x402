@@ -12,6 +12,8 @@
 //   const safe = guardFetch(paying);           // блокирует оплату мёртвых/скам-эндпоинтов
 //   await safe("https://some-x402-service/api"); // проверено, потом оплачено
 
+import { paymentAdvice, type SpendDecision } from "./paymentAdvice.cjs";
+
 export type Verdict = "safe" | "caution" | "avoid" | "unknown";
 
 export interface TrustVerdict {
@@ -20,6 +22,8 @@ export interface TrustVerdict {
   live?: boolean;
   score?: number;
   verdict: Verdict;
+  recommendation?: SpendDecision;
+  registryVerdict?: Verdict | null;
   riskLevel?: string;
   flags?: string[];
   receiverProfile?: string | null;
@@ -33,11 +37,11 @@ type FetchLike = (input: any, init?: any) => Promise<any>;
 export interface GuardOptions {
   /** Базовый URL PulseFeed. По умолчанию https://pulsefeed.dev */
   apiUrl?: string;
-  /** Какие вердикты блокируют оплату. По умолчанию ["avoid"] (мёртвые/скам/high-risk). */
+  /** Дополнительные блокировки. Ослабить обязательную проверку этими настройками нельзя. */
   block?: Verdict[];
-  /** Что делать с эндпоинтом, которого нет в нашем индексе. По умолчанию "allow". */
+  /** @deprecated Оставлено для совместимости. Неизвестный маршрут всегда блокируется. */
   onUnknown?: "allow" | "block";
-  /** Что делать, если PulseFeed недоступен (fail-open по умолчанию — не ломаем приложение). */
+  /** @deprecated Оставлено для совместимости. Сбой проверки всегда блокирует платёж. */
   onError?: "allow" | "block";
   /** Таймаут проверки, мс. По умолчанию 5000. */
   timeoutMs?: number;
@@ -118,7 +122,7 @@ export async function verify(
     if (!j || typeof j !== "object" || typeof j.known !== "boolean" || !VERDICTS.has(j.verdict)) {
       throw new PulseFeedUnavailableError("PulseFeed returned an unexpected body", r.status);
     }
-    return j as TrustVerdict;
+    return { ...j, ...paymentAdvice(j, endpoint) } as TrustVerdict;
   } finally {
     clearTimeout(timer);
     timedOut.catch(() => {});   // не оставлять необработанное отклонение, если гонку выиграл ответ
@@ -131,39 +135,33 @@ export async function verify(
  */
 export function guardFetch(innerFetch: FetchLike, opts: GuardOptions = {}): FetchLike {
   const block = new Set<Verdict>(opts.block ?? ["avoid"]);
-  const onUnknown = opts.onUnknown ?? "allow";
-  const onError = opts.onError ?? "allow";
-
   return async function guardedFetch(input: any, init?: any): Promise<any> {
     const url = urlOf(input);
     let trust: TrustVerdict;
     try {
       trust = await verify(url, { apiUrl: opts.apiUrl, timeoutMs: opts.timeoutMs, fetchImpl: opts.fetchImpl });
     } catch (e) {
-      // Неисправность проверки решается ТОЛЬКО политикой onError: "allow" — платёж идёт (fail-open),
-      // "block" — не идёт. onUnknown и block здесь не участвуют: они про исправный ответ PulseFeed.
-      trust = { endpoint: url, known: false, verdict: "unknown", advice: `PulseFeed unavailable: ${e instanceof Error ? e.message : String(e)}` };
-      const d: GuardDecision = { url, decision: onError === "block" ? "block" : "allow", reason: "verify-error", trust };
-      opts.onDecision?.(d);
-      if (d.decision === "block") throw new PaymentBlockedError(url, trust);
-      return innerFetch(input, init);
+      trust = { endpoint: url, known: false, ...paymentAdvice(undefined, url),
+        advice: `Withhold payment. Registry unavailable: ${e instanceof Error ? e.message : String(e)}` };
+      opts.onDecision?.({ url, decision: "block", reason: "verify-error", trust });
+      throw new PaymentBlockedError(url, trust);
     }
-
-    // Сначала вердикт, потом «известность»: блокирующий вердикт блокирует независимо от known
-    // (контролёр показал, что {known:false, verdict:"avoid"} проходил через onUnknown="allow"),
-    // а block:["unknown"] действует и на корректный неизвестный эндпоинт.
-    let decision: "allow" | "block" = "allow";
-    let reason = "ok";
-    if (block.has(trust.verdict)) {
-      decision = "block";
-      reason = `verdict:${trust.verdict}`;
-    } else if (!trust.known) {
-      decision = onUnknown === "block" ? "block" : "allow";
-      reason = "unknown";
-    }
-
+    const decision = trust.recommendation === "eligible_for_review" && !block.has(trust.verdict) ? "allow" : "block";
+    const reason = decision === "allow" ? "ok" : `verdict:${trust.verdict}`;
     opts.onDecision?.({ url, decision, reason, trust });
     if (decision === "block") throw new PaymentBlockedError(url, trust);
-    return innerFetch(input, init);
+    // x402-fetch v1 spreads init.headers during its authorized retry. Native
+    // Headers and tuples must first become a plain record. Keep a Request's
+    // recovery key through an explicit init override; reject conflicting keys.
+    const fromRequest = typeof Request !== "undefined" && input instanceof Request ? input.headers : undefined;
+    if (!fromRequest && init?.headers === undefined) return innerFetch(input, init);
+    const normalized = new Headers(init?.headers === undefined ? fromRequest : init.headers);
+    const saved = fromRequest?.get("X-PAYMENT-RECOVERY-KEY");
+    const provided = normalized.get("X-PAYMENT-RECOVERY-KEY");
+    if (saved && provided && saved !== provided) throw new Error("conflicting_recovery_keys");
+    if (saved && !provided) normalized.set("X-PAYMENT-RECOVERY-KEY", saved);
+    const headers: Record<string,string> = Object.create(null);
+    normalized.forEach((value,key) => { headers[key]=value; });
+    return innerFetch(input, {...init, headers});
   };
 }

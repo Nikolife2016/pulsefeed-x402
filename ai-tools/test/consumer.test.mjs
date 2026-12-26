@@ -6,13 +6,14 @@
 // not before 1.1.0), the LangChain adapter via invoke, and TypeScript consumers.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import { execFileSync, execFile } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const PKG = resolve(new URL("..", import.meta.url).pathname);
+const PKG = fileURLToPath(new URL("..", import.meta.url));
 const tgz = process.env.PKG_TGZ || (() => {
   const out = JSON.parse(execFileSync("npm", ["pack", "--json", "--silent"], { cwd: PKG, encoding: "utf8" }));
   return join(PKG, out[0].filename);
@@ -25,7 +26,7 @@ const mock = createServer((req, res) => {
   if (u.pathname === "/verify") {
     const ep = u.searchParams.get("endpoint") ?? "";
     if (ep.includes("scam.example")) return json(200, { endpoint: ep, known: true, verdict: "avoid", flags: ["honeypot"], advice: "do not pay" });
-    if (ep.includes("good.example")) return json(200, { endpoint: ep, known: true, verdict: "safe", score: 95, live: true });
+    if (ep.includes("good.example")) return json(200, { endpoint: ep, known: true, probed: true, live: true, verdict: "safe", score: 95, band: "verified", verifiedEvidence: true, verifiedReceiverAt: new Date().toISOString(), verifiedPayTo: "0x1111111111111111111111111111111111111111", verifiedNetwork: "base", riskLevel: "clean", flags: [], lastChecked: new Date().toISOString(), freshness: {stale:false, reason:null}, receiverProfile: "established" });
     if (ep.includes("down.example")) return json(503, { error: "down" });
     if (ep.includes("html.example")) { res.statusCode = 200; res.setHeader("content-type", "text/html"); return res.end("<!doctype html>"); }
     if (ep.includes("shape.example")) return json(200, { foo: "bar" });
@@ -57,7 +58,7 @@ const installed = (dir, pkg) => JSON.parse(readFileSync(join(dir, "node_modules"
 
 test("tarball: exactly dist/{core,vercel,langchain}.{js,d.ts}, README, CHANGELOG, LICENSE, package.json", () => {
   const list = execFileSync("tar", ["-tzf", tgz], { encoding: "utf8" }).split("\n").filter(Boolean).sort();
-  assert.deepEqual(list, ["package/CHANGELOG.md", "package/LICENSE", "package/README.md", "package/dist/core.d.ts", "package/dist/core.js", "package/dist/langchain.d.ts", "package/dist/langchain.js", "package/dist/vercel.d.ts", "package/dist/vercel.js", "package/package.json"]);
+  assert.deepEqual(list, ["package/CHANGELOG.md", "package/LICENSE", "package/README.md", "package/dist/core.d.ts", "package/dist/core.js", "package/dist/langchain.d.ts", "package/dist/langchain.js", "package/dist/paymentAdvice.d.ts", "package/dist/paymentAdvice.js", "package/dist/vercel.d.ts", "package/dist/vercel.js", "package/package.json"]);
 });
 
 test("consumers got the intended framework majors", () => {

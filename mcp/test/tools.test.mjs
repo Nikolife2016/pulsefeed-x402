@@ -6,6 +6,7 @@
 // отказ бэкенда (локальный сервер, отвечающий 503), при котором инструмент обязан вернуть ошибку.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, existsSync, appendFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -15,7 +16,7 @@ import { JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
 import { PaymentRequiredSchema } from "@x402/core/schemas";
 import { createServer as createTcpServer } from "node:net";
 
-const PKG = resolve(new URL("..", import.meta.url).pathname);
+const PKG = fileURLToPath(new URL("..", import.meta.url));
 const SNAPSHOT = JSON.parse(readFileSync(new URL("./live-tools.snapshot.json", import.meta.url), "utf8"));
 const LIVE = process.env.PULSEFEED_URL || "https://pulsefeed.dev";
 // PKG_TEST_LOG=<файл>: полный JSON-RPC-обмен каждого сеанса (запросы, ответы, stderr, код выхода) — журнал приёмки.
@@ -76,7 +77,7 @@ test("тарбол: РОВНО dist/{index,ssrfGuard,x402Challenge}.js, README, 
   const list = execFileSync("tar", ["-tzf", tgz], { encoding: "utf8" }).split("\n").filter(Boolean).sort();
   const nonDist = list.filter(f => !f.startsWith("package/dist/"));
   assert.deepEqual(nonDist, ["package/CHANGELOG.md", "package/LICENSE", "package/README.md", "package/package.json"]);
-  assert.deepEqual(list.filter(f => f.startsWith("package/dist/")), ["package/dist/index.js", "package/dist/ssrfGuard.js", "package/dist/x402Challenge.js"]);
+  assert.deepEqual(list.filter(f => f.startsWith("package/dist/")), ["package/dist/index.js", "package/dist/paymentAdvice.js", "package/dist/ssrfGuard.js", "package/dist/x402Challenge.js"]);
 });
 
 test("tools/list установленного пакета: имена И схемы == снимок живого сервера; stdout чистый; выход 0", async () => {
@@ -178,7 +179,7 @@ test("все 11 инструментов на фикстурах локальн�
   // обогащение из /verify при этом приходит с бэкенда.
   const c = out.check_x402_endpoint;
   assert.equal(c.url, "http://127.0.0.1:1/x"); assert.equal(c.blocked, true); assert.equal(c.reachable, false); assert.equal(c.valid, false);
-  assert.match(c.verdict, /^blocked/); assert.match(c.error, /^blocked:/);
+  assert.equal(c.verdict, "avoid"); assert.equal(c.recommendation, "do_not_pay"); assert.match(c.error, /^blocked:/);
   assert.equal(c.trustScore, 12); assert.equal(c.registryVerdict, "avoid"); assert.deepEqual(c.knownFlags, ["dead"]);
   assert.equal(c.fullReputation, `${backend}/trust?endpoint=${encodeURIComponent("http://127.0.0.1:1/x")} (paid: adds uptime + reputation history)`);
 }));
@@ -314,7 +315,7 @@ test("check_x402_endpoint на публичных фикстурах: валид
   const s = await session([INIT, READY, ...reqs], { backend, timeoutMs: 240_000 });
   strict(s, reqs.map(r => r.id));
   const out = Object.fromEntries(names.map((n, i) => [n, body(s, 300 + i).j]));
-  for (const n of GOOD) { const j = out[n]; assert.equal(j.status, 402, n); assert.equal(j.valid, true, n + ": " + JSON.stringify(j)); assert.equal(j.payTo, "0x1111111111111111111111111111111111111111"); assert.equal(j.price, "10000"); assert.match(j.verdict, /^live/); assert.match(j.resource, /^https:\/\/pulsefeed\.dev\/fixtures\/x402\/valid-v[12]$/); }
+  for (const n of GOOD) { const j = out[n]; assert.equal(j.status, 402, n); assert.equal(j.valid, true, n + ": " + JSON.stringify(j)); assert.equal(j.payTo, "0x1111111111111111111111111111111111111111"); assert.equal(j.price, "10000"); assert.equal(j.verdict, "avoid"); assert.equal(j.recommendation, "do_not_pay"); assert.match(j.resource, /^https:\/\/pulsefeed\.dev\/fixtures\/x402\/valid-v[12]$/); }
   assert.equal(out["valid-v1"].x402Version, 1); assert.equal(out["valid-v1"].challengeSource, "body");
   assert.equal(out["valid-v2"].x402Version, 2); assert.equal(out["valid-v2"].challengeSource, "body");
   assert.equal(out["header-v2"].x402Version, 2); assert.equal(out["header-v2"].challengeSource, "PAYMENT-REQUIRED header");
@@ -441,7 +442,8 @@ test("check_x402_endpoint против живого сервера: настоя
   strict(s, [31]); const { r, j } = body(s, 31); assert.ok(!r.isError);
   assert.equal(j.status, 402); assert.equal(j.valid, true); assert.equal(j.reachable, true);
   assert.match(j.payTo, /^0x[0-9a-fA-F]{40}$/); assert.match(j.price, /^\d+$/); assert.ok(typeof j.network === "string" && j.network); assert.ok([1, 2].includes(j.x402Version));
-  assert.match(j.verdict, /^live/);
+  assert.ok(["do_not_pay", "abstain", "eligible_for_review"].includes(j.recommendation));
+  if (j.registryVerdict === "avoid") assert.equal(j.recommendation, "do_not_pay");
 });
 
 test("отрицательный контроль снимка: лишний инструмент или изменённая схема не совпадают", () => {

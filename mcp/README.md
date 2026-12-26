@@ -5,7 +5,7 @@
 MCP server for the **x402 agent-payment ecosystem** and the **MCP supply chain**. Gives AI agents (Claude Desktop, Cursor, Cline, Windsurf, VS Code) eleven tools, all free, no API key:
 
 **Before your agent pays**
-- **`check_x402_endpoint`** — is this x402 endpoint live, and does it return a valid payment challenge? Liveness, price, network, pay/avoid verdict.
+- **`check_x402_endpoint`** — is this x402 endpoint live, and does it return a valid payment challenge? Liveness, price and network are measured separately from the spending recommendation. Do not pay on an `avoid` result. Abstain when current evidence is missing, stale or inconsistent.
 - **`x402_working_services`** — the x402 services that are actually alive, ranked by trust score.
 - **`x402_leaderboard`** — most reliable services over time.
 - **`x402_incidents`** — recent scam/anomaly incidents: payTo hijack, price bait-and-switch, honeypots, dead-on-arrival.

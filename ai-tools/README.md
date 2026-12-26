@@ -5,7 +5,7 @@ Drop-in AI-agent tools for **x402 payment safety**. Before your agent pays an x4
 Two tools:
 
 - **`verifyX402Endpoint`** — is this x402 URL safe to pay? Returns a pay/avoid verdict with liveness, trust score, scam/anomaly flags, on-chain receiver profile and uptime.
-- **`x402TrustCatalog`** — discover working (verified-live) x402 services + the ecosystem risk map.
+- **`x402TrustCatalog`** — discover x402 services with recorded live observations + the ecosystem risk map.
 
 The check is **free** (PulseFeed's cached verdict). Deep live re-check is available at the paid `/trust` endpoint.
 
@@ -51,7 +51,7 @@ import { verifyX402Endpoint, x402TrustCatalog } from "pulsefeed-x402-ai-tools";
 
 const v = await verifyX402Endpoint("https://api.some-x402-service.com/data");
 if (v.checkFailed) throw new Error("no verdict: " + v.error);   // PulseFeed could not be consulted — not a "safe"
-if (v.verdict === "avoid") throw new Error("don't pay this endpoint");
+if (v.recommendation !== "eligible_for_review") throw new Error("withhold payment: " + v.advice);
 ```
 
 `verifyX402Endpoint` never throws. When PulseFeed cannot be consulted (HTTP error, timeout, non-JSON, unexpected body) or the argument is not an http(s) URL, the result carries `checkFailed: true` and `error`, with `verdict: "unknown"` only because no verdict was produced. `x402TrustCatalog` throws `PulseFeedUnavailableError` in those cases; the adapters surface it as a tool error.
@@ -72,6 +72,8 @@ const tools = createPulsefeedTools({ apiUrl: "https://pulsefeed.dev", timeoutMs:
   "endpoint": "https://...",
   "known": true,
   "live": true,
+  "registryVerdict": "safe",
+  "recommendation": "eligible_for_review",
   "verdict": "safe",         // safe | caution | avoid | unknown
   "score": 95,
   "riskLevel": "clean",

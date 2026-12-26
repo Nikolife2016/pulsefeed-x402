@@ -5,6 +5,8 @@
 //   • x402TrustCatalog   — find WORKING x402 services + the ecosystem risk map.
 // The check is free (PulseFeed's cached /verify); the deep live check is the paid /trust.
 
+import { paymentAdvice, type SpendDecision } from "./paymentAdvice.js";
+
 export type Verdict = "safe" | "caution" | "avoid" | "unknown";
 
 export interface VerifyResult {
@@ -13,6 +15,8 @@ export interface VerifyResult {
   live?: boolean;
   score?: number;
   verdict: Verdict;
+  recommendation?: SpendDecision;
+  registryVerdict?: Verdict | null;
   riskLevel?: string;
   flags?: string[];
   receiverProfile?: string | null;
@@ -56,23 +60,29 @@ async function getJson(url: string, opts?: PulsefeedOptions): Promise<any> {
   const f = opts?.fetchImpl ?? (globalThis as any).fetch;
   if (!f) throw new PulseFeedUnavailableError("global fetch is not available — pass fetchImpl (Node 20+)");
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), opts?.timeoutMs ?? 6000);
+  let timer: ReturnType<typeof setTimeout>;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      ctrl.abort();
+      reject(new PulseFeedUnavailableError("PulseFeed request timeout"));
+    }, opts?.timeoutMs ?? 6000);
+  });
   try {
     let r: any;
-    try { r = await f(url, { signal: ctrl.signal, headers: { accept: "application/json" } }); }
-    catch (e: any) { throw new PulseFeedUnavailableError(`PulseFeed request failed: ${e?.name === "AbortError" ? "timeout" : (e?.message ?? String(e))}`); }
+    try { r = await Promise.race([f(url, { signal: ctrl.signal, headers: { accept: "application/json" } }), expired]); }
+    catch (e: any) { if (e instanceof PulseFeedUnavailableError) throw e; throw new PulseFeedUnavailableError(`PulseFeed request failed: ${e?.name === "AbortError" ? "timeout" : (e?.message ?? String(e))}`); }
     if (!r.ok) throw new PulseFeedUnavailableError(`PulseFeed HTTP ${r.status}`, r.status);
     let j: any;
-    try { j = await r.json(); } catch { throw new PulseFeedUnavailableError("PulseFeed returned non-JSON", r.status); }
+    try { j = await Promise.race([r.json(), expired]); } catch (error) { if (error instanceof PulseFeedUnavailableError) throw error; throw new PulseFeedUnavailableError("PulseFeed returned non-JSON", r.status); }
     if (!j || typeof j !== "object" || Array.isArray(j)) throw new PulseFeedUnavailableError("PulseFeed returned an unexpected body", r.status);
     return j;
   } finally {
-    clearTimeout(timer);
+    clearTimeout(timer!);
   }
 }
 
 const failed = (endpoint: string, error: string): VerifyResult => ({
-  endpoint, known: false, verdict: "unknown", checkFailed: true, error,
+  endpoint, known: false, ...paymentAdvice(undefined, endpoint), checkFailed: true, error,
   advice: `PulseFeed check failed (${error}). No verdict was produced — do not treat this as safe; retry or use the live check GET /trust?endpoint=.`,
 });
 
@@ -89,7 +99,7 @@ export async function verifyX402Endpoint(endpoint: string, opts?: PulsefeedOptio
   try {
     const j = await getJson(`${api}/verify?endpoint=${encodeURIComponent(endpoint)}`, opts);
     if (typeof j.known !== "boolean" || !VERDICTS.has(j.verdict)) return failed(endpoint, "PulseFeed returned an unexpected body");
-    return j as VerifyResult;
+    return { ...j, ...paymentAdvice(j, endpoint) } as VerifyResult;
   } catch (e: any) {
     return failed(endpoint, e?.message ?? String(e));
   }
@@ -120,7 +130,7 @@ export async function x402TrustCatalog(opts?: PulsefeedOptions): Promise<any> {
 /** Tool descriptions shared by the Vercel and LangChain adapters. */
 export const TOOL_DESCRIPTIONS = {
   verify:
-    "Check whether an x402 payment endpoint is SAFE TO PAY before paying it. Many listed x402 endpoints are dead, invalid or scams (live share at pulsefeed.dev/status.json). Returns a pay/avoid verdict with liveness, trust score, scam/anomaly flags, on-chain receiver profile and uptime. If the result has checkFailed: true, no verdict was produced — do not pay on that basis. Call this before sending any x402 payment to an unknown URL.",
+    "Check whether an x402 payment endpoint is SAFE TO PAY before paying it. Many listed x402 endpoints are dead, invalid or scams (live share at pulsefeed.dev/status.json). Returns an explicit do_not_pay, abstain or eligible_for_review recommendation with liveness, trust score, scam/anomaly flags, on-chain receiver profile and uptime. If the result has checkFailed: true, no verdict was produced — do not pay on that basis. Call this before sending any x402 payment to an unknown URL.",
   catalog:
-    "List working (live, verified) x402 services and the ecosystem risk map from PulseFeed. Use when the agent needs to discover an x402 service that is safe to pay, or wants an overview of the x402 ecosystem's health.",
+    "Discover x402 services with recorded live observations and an ecosystem risk summary. Verify the selected endpoint separately before payment.",
 } as const;
