@@ -63,6 +63,7 @@ const strict = (s, ids) => {
   const junk = s.msgs.filter(m => !isRpc(m));
   assert.equal(junk.length, 0, "в stdout не-JSON-RPC: " + JSON.stringify(junk.slice(0, 2)));
   const init = s.msgs.find(m => m.id === 1); assert.ok(init?.result?.serverInfo?.name === "pulsefeed-x402", "initialize не вернул serverInfo: " + JSON.stringify(init).slice(0, 160));
+  assert.equal(init.result.serverInfo.version, JSON.parse(readFileSync(join(PKG, "package.json"), "utf8")).version, "runtime and package versions must match");
   for (const id of ids) { const m = s.msgs.find(x => x.id === id); assert.ok(m, "нет ответа на id " + id); assert.ok(!m.error, `RPC-ошибка на id ${id}: ` + JSON.stringify(m.error)); }
 };
 const body = (s, id) => { const r = s.msgs.find(m => m.id === id).result; return { r, j: r.isError ? null : JSON.parse(r.content[0].text) }; };

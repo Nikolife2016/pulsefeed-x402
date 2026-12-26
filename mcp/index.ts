@@ -10,7 +10,7 @@ import { parseChallenge, decodePaymentRequiredHeader } from "./x402Challenge.js"
 
 const BASE = process.env.PULSEFEED_URL || "https://pulsefeed.dev";
 
-const server = new McpServer({ name: "pulsefeed-x402", version: "1.1.0" });
+const server = new McpServer({ name: "pulsefeed-x402", version: "1.1.1" });
 
 // Инструменты без аргументов: схема «объект без свойств и БЕЗ дополнительных» — как у живого сервера
 // (пустая raw-shape давала бы {type:"object",properties:{}} без additionalProperties, и контракт расходился бы).
