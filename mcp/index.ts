@@ -5,6 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { safeFetch, SsrfBlocked } from "./ssrfGuard.js";
+import { paymentAdvice } from "./paymentAdvice.js";
 import { parseChallenge, decodePaymentRequiredHeader } from "./x402Challenge.js";
 
 const BASE = process.env.PULSEFEED_URL || "https://pulsefeed.dev";
@@ -47,7 +48,7 @@ server.registerTool(
     title: "Check an x402 endpoint before paying",
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     description:
-      "Before paying an unknown x402 endpoint, check whether it is live and returns a valid x402 payment challenge. Returns liveness, price, network and a pay/avoid verdict. For full uptime + reputation, use PulseFeed's paid /trust API.",
+      "Before paying an unknown x402 endpoint, check whether it is live and returns a valid x402 payment challenge. Returns measured liveness, price, network and a separate payment recommendation. Withhold payment when the registry or current challenge lacks matching evidence. For full uptime + reputation, use PulseFeed's paid /trust API.",
     inputSchema: z.object({ url: z.string().describe("The x402 endpoint URL to verify") }).strict(),
   },
   async ({ url }) => {
@@ -98,12 +99,16 @@ server.registerTool(
         out.error = e?.name === "AbortError" ? "timeout" : e?.message;
       }
     }
-    // Дообогащение из непрерывного аудита PulseFeed: флаги скама/аномалий + trust score из кэша.
+    let registry: Record<string, unknown> | undefined;
     try {
-      const v: any = await getJson(`/verify?endpoint=${encodeURIComponent(url)}`);
-      if (v && v.known) { out.trustScore = v.score; out.registryVerdict = v.verdict; out.knownFlags = v.flags; out.receiverStability = v.receiverStability; out.uptimePct = v.uptimePct; }
-    } catch { /* кэш недоступен — живая проба выше уже дала вердикт */ }
-    out.verdict = out.blocked ? "blocked — refused to fetch a private/loopback address" : out.valid ? "live — valid x402, safe to consider paying" : "avoid — no valid x402 challenge";
+      registry = await getJson(`/verify?endpoint=${encodeURIComponent(url)}`);
+      out.trustScore = registry.score; out.knownFlags = registry.flags;
+      out.receiverStability = registry.receiverStability; out.uptimePct = registry.uptimePct;
+    } catch { out.registryUnavailable = true; }
+    Object.assign(out, paymentAdvice(registry, url, {
+      valid: out.reachable ? out.valid : null, offers: out.offers,
+      resource: out.resource, payTo: out.payTo, network: out.network, asset: out.asset,
+    }));
     out.fullReputation = `${BASE}/trust?endpoint=${encodeURIComponent(url)} (paid: adds uptime + reputation history)`;
     return { content: [{ type: "text", text: JSON.stringify(out, null, 2) }] };
   },
@@ -145,7 +150,7 @@ server.registerTool(
   "x402_leaderboard",
   { title: "x402 trust leaderboard",
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    description: "Top x402 services ranked by PulseFeed Trust Score (0-100, open standard): the most reliable live agent-payment endpoints right now, with price and network. Use to pick a trustworthy service to pay. Free.", inputSchema: NO_INPUT },
+    description: "Top x402 services ranked by PulseFeed Trust Score (0-100, open standard): the most reliable live agent-payment endpoints right now, with price and network. For discovery only. Check the chosen endpoint before authorizing payment. Free.", inputSchema: NO_INPUT },
   async () => {
     try {
       const j: any = await getJson("/status.json");

@@ -4,12 +4,13 @@
 // на оба формата, пример из README на @x402/fetch v2 исполняется.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const PKG = resolve(new URL("..", import.meta.url).pathname);
+const PKG = fileURLToPath(new URL("..", import.meta.url));
 const tgz = process.env.PKG_TGZ || (() => {
   const out = JSON.parse(execFileSync("npm", ["pack", "--json", "--silent"], { cwd: PKG, encoding: "utf8" }));
   return join(PKG, out[0].filename);
@@ -17,6 +18,24 @@ const tgz = process.env.PKG_TGZ || (() => {
 const dir = mkdtempSync(join(tmpdir(), "pf-guard-consumer-"));
 execFileSync("npm", ["init", "-y"], { cwd: dir, stdio: "ignore" });
 execFileSync("npm", ["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", "--silent", tgz, "@x402/fetch@^2.26.0", "@x402/evm@^2.26.0", "viem", "typescript@^5.9"], { cwd: dir, stdio: "ignore" });
+// The README still imports viem/accounts verbatim. Resolve that import to a local mock
+// only for these example files, so no private key or real signature can be produced.
+const exampleDir = join(dir, "example");
+const signerFixture = join(exampleDir, "node_modules", "viem");
+mkdirSync(signerFixture, { recursive: true });
+writeFileSync(join(signerFixture, "package.json"), JSON.stringify({ type: "module", exports: { "./accounts": "./accounts.mjs" } }));
+writeFileSync(join(signerFixture, "accounts.mjs"), `
+import { appendFileSync } from "node:fs";
+export const generatePrivateKey = () => "synthetic-input";
+export const privateKeyToAccount = key => {
+  if (key !== "synthetic-input") throw Error("unexpected signer input");
+  return { address: "0x1111111111111111111111111111111111111111",
+    async signTypedData() {
+      if (process.env.SF_SIGNER_AUDIT) appendFileSync(process.env.SF_SIGNER_AUDIT, "fake signer returned fixture bytes\\n");
+      return "0x" + "ab".repeat(65);
+    } };
+};
+`);
 const run = (file, args = []) => execFileSync(process.execPath, [file, ...args], { cwd: dir, encoding: "utf8", timeout: 60_000 });
 
 // Мок PulseFeed /verify: avoid для одного домена, safe для другого, не отвечает — для третьего.
@@ -24,15 +43,15 @@ const MOCK = `
 const mockFetch = async (url) => {
   const u = String(url);
   if (u.includes("verify?endpoint=") && u.includes("scam.example")) return { ok: true, json: async () => ({ endpoint: "x", known: true, verdict: "avoid", flags: ["honeypot"], advice: "do not pay" }) };
-  if (u.includes("verify?endpoint=") && u.includes("good.example")) return { ok: true, json: async () => ({ endpoint: "x", known: true, verdict: "safe", score: 95 }) };
+  if (u.includes("verify?endpoint=") && u.includes("good.example")) return { ok: true, json: async () => ({ endpoint: new URL(u).searchParams.get("endpoint"), known: true, probed: true, live: true, verdict: "safe", score: 95, band: "verified", verifiedEvidence: true, verifiedReceiverAt: new Date().toISOString(), verifiedPayTo: "0x1111111111111111111111111111111111111111", verifiedNetwork: "base", riskLevel: "clean", flags: [], lastChecked: new Date().toISOString(), freshness: {stale:false, reason:null}, receiverProfile: "established" }) };
   if (u.includes("verify?endpoint=")) throw new Error("PulseFeed down");
   return { ok: true, status: 200, json: async () => ({ paid: true, url: u }) };
 };
 `;
 
-test("тарбол: РОВНО четыре файла dist, README, CHANGELOG, LICENSE и package.json — ничего лишнего", () => {
+test("тарбол: РОВНО ожидаемые модули и типы dist, README, CHANGELOG, LICENSE и package.json — ничего лишнего", () => {
   const list = execFileSync("tar", ["-tzf", tgz], { encoding: "utf8" }).split("\n").filter(Boolean).sort();
-  assert.deepEqual(list, ["package/CHANGELOG.md", "package/LICENSE", "package/README.md", "package/dist/index.cjs", "package/dist/index.d.cts", "package/dist/index.d.ts", "package/dist/index.js", "package/package.json"]);
+  assert.deepEqual(list, ["package/CHANGELOG.md", "package/LICENSE", "package/README.md", "package/dist/index.cjs", "package/dist/index.d.cts", "package/dist/index.d.ts", "package/dist/index.js", "package/dist/paymentAdvice.cjs", "package/dist/paymentAdvice.d.cts", "package/package.json"]);
 });
 
 test("CommonJS: require даёт три экспорта, avoid блокируется БЕЗ вызова платёжного fetch, safe проходит", () => {
@@ -48,11 +67,11 @@ const safe = g.guardFetch(paying, { fetchImpl: mockFetch, onDecision: d => decis
   if (paid !== 0) throw new Error("платёжный fetch вызван при блокировке");
   const r = await safe("https://good.example/api"); if (!(await r.json()).paid || paid !== 1) throw new Error("safe не прошёл");
   const v = await g.verify("https://good.example/api", { fetchImpl: mockFetch }); if (v.verdict !== "safe") throw new Error("verify");
-  const r2 = await safe("https://unknown.example/api"); if (paid !== 2) throw new Error("fail-open при недоступном PulseFeed не сработал");
+  let downBlocked = false; try { await safe("https://unknown.example/api"); } catch(e) { downBlocked = e instanceof g.PaymentBlockedError; } if (!downBlocked || paid !== 1) throw new Error("registry failure must block");
   console.log("CJS OK " + decisions.join(","));
 })().catch(e => { console.error(e); process.exit(1); });`);
   const out = run("consumer.cjs");
-  assert.match(out, /CJS OK block:verdict:avoid,allow:ok,allow:verify-error/);   // недоступный PulseFeed → причина verify-error, не unknown
+  assert.match(out, /CJS OK block:verdict:avoid,allow:ok,block:verify-error/);   // недоступный PulseFeed → причина verify-error, не unknown
 });
 
 test("ESM: import даёт те же экспорты; onError=block блокирует при недоступном PulseFeed", () => {
@@ -88,7 +107,7 @@ for (const [name, f] of Object.entries(faults)) {
   let blocked = false; try { await safeBlock("https://x.example/api"); } catch (e) { blocked = e instanceof PaymentBlockedError; }
   if (!blocked || paid !== 0) throw new Error(name + ": onError=block не заблокировал (blocked=" + blocked + ", paid=" + paid + ")");
   let paidOpen = 0; const safeOpen = guardFetch(async () => { paidOpen++; return { ok: true }; }, { fetchImpl: f, timeoutMs: 50, onError: "allow" });
-  await safeOpen("https://x.example/api"); if (paidOpen !== 1) throw new Error(name + ": onError=allow должен пропустить");
+  let refused = false; try { await safeOpen("https://x.example/api"); } catch (e) { refused = e instanceof PaymentBlockedError; } if (!refused || paidOpen) throw new Error(name + ": legacy allow must still block");
 }
 console.log("FAULTS OK");`);
   assert.match(run("faults.mjs"), /FAULTS OK/);
@@ -104,14 +123,14 @@ const cases = [
   ["known:false+avoid, по умолчанию",        { known: false, verdict: "avoid" },   {},                              "block", "verdict:avoid"],
   ["known:false+avoid, onUnknown:allow",     { known: false, verdict: "avoid" },   { onUnknown: "allow" },          "block", "verdict:avoid"],
   ["known:false+caution, block:[caution]",   { known: false, verdict: "caution" }, { block: ["caution"] },          "block", "verdict:caution"],
-  ["known:true+caution, по умолчанию",       { known: true, verdict: "caution" },  {},                              "allow", "ok"],
+  ["known:true+caution, по умолчанию",       { known: true, verdict: "caution" },  {},                              "block", "verdict:caution"],
   ["known:false+unknown, block:[unknown]",   { known: false, verdict: "unknown" }, { block: ["unknown"] },          "block", "verdict:unknown"],
-  ["known:false+unknown, onUnknown:block",   { known: false, verdict: "unknown" }, { onUnknown: "block" },          "block", "unknown"],
-  ["known:false+unknown, по умолчанию",      { known: false, verdict: "unknown" }, {},                              "allow", "unknown"],
-  ["known:false+safe, onUnknown:block",      { known: false, verdict: "safe" },    { onUnknown: "block" },          "block", "unknown"],
-  ["PulseFeed down, по умолчанию",           "down",                               {},                              "allow", "verify-error"],
-  ["PulseFeed down, onUnknown:block (не про ошибки)", "down",                      { onUnknown: "block" },          "allow", "verify-error"],
-  ["PulseFeed down, block:[unknown] (не про ошибки)", "down",                      { block: ["unknown"] },          "allow", "verify-error"],
+  ["known:false+unknown, onUnknown:block",   { known: false, verdict: "unknown" }, { onUnknown: "block" },          "block", "verdict:unknown"],
+  ["known:false+unknown, по умолчанию",      { known: false, verdict: "unknown" }, {},                              "block", "verdict:unknown"],
+  ["known:false+safe, onUnknown:block",      { known: false, verdict: "safe" },    { onUnknown: "block" },          "block", "verdict:unknown"],
+  ["PulseFeed down, по умолчанию",           "down",                               {},                              "block", "verify-error"],
+  ["PulseFeed down, onUnknown:block (не про ошибки)", "down",                      { onUnknown: "block" },          "block", "verify-error"],
+  ["PulseFeed down, block:[unknown] (не про ошибки)", "down",                      { block: ["unknown"] },          "block", "verify-error"],
   ["PulseFeed down, onError:block",          "down",                               { onError: "block" },            "block", "verify-error"],
 ];
 const failures = [];
@@ -150,8 +169,8 @@ const o: GuardOptions = { onUnknown: "block" }; export const p = verify("https:/
   execFileSync(join(dir, "node_modules", ".bin", "tsc"), ["-p", "tsconfig.json"], { cwd: dir, encoding: "utf8" });
 });
 
-test("композиция README (@x402/fetch v2 + ExactEvmScheme) с моками: avoid блокируется до запроса и до подписи; safe проходит 402 → одна подпись → 200", () => {
-  writeFileSync(join(dir, "readme.mjs"), `
+test("композиция README (@x402/fetch v2 + ExactEvmScheme) с моками: avoid блокируется до запроса и до подписи; safe проходит 402 → один вызов mock signer → 200", () => {
+  writeFileSync(join(exampleDir, "readme.mjs"), `
 import { guardFetch, PaymentBlockedError } from "pulsefeed-x402-guard";
 import { wrapFetchWithPaymentFromConfig } from "@x402/fetch";
 import { ExactEvmScheme } from "@x402/evm";
@@ -160,12 +179,12 @@ const log = [];
 const CHALLENGE = { x402Version: 2, accepts: [{ scheme: "exact", network: "eip155:8453", amount: "10000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x7f5f784Ba98cEcFC0bA4336f0E48222A3d4d69a8", resource: { url: "https://good.example/api" }, maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] };
 const mockFetch = async (input, init = {}) => {
   const u = String(input?.url ?? input); const h = Object.fromEntries(new Headers(init.headers ?? input?.headers ?? {}).entries());
-  if (u.includes("/verify?endpoint=")) return new Response(JSON.stringify(u.includes("scam.example") ? { endpoint: u, known: true, verdict: "avoid", flags: ["honeypot"] } : { endpoint: u, known: true, verdict: "safe", score: 95 }), { status: 200, headers: { "content-type": "application/json" } });
+  if (u.includes("/verify?endpoint=")) return new Response(JSON.stringify(u.includes("scam.example") ? { endpoint: u, known: true, verdict: "avoid", flags: ["honeypot"] } : { endpoint: new URL(u).searchParams.get("endpoint"), known: true, probed: true, live: true, verdict: "safe", score: 95, band: "verified", verifiedEvidence: true, verifiedReceiverAt: new Date().toISOString(), verifiedPayTo: "0x1111111111111111111111111111111111111111", verifiedNetwork: "base", riskLevel: "clean", flags: [], lastChecked: new Date().toISOString(), freshness: {stale:false, reason:null}, receiverProfile: "established" }), { status: 200, headers: { "content-type": "application/json" } });
   log.push({ url: u, paid: !!(h["payment-signature"] || h["x-payment"]) });
   if (u.startsWith("https://good.example") && !(h["payment-signature"] || h["x-payment"])) return new Response(JSON.stringify(CHALLENGE), { status: 402, headers: { "content-type": "application/json", "PAYMENT-REQUIRED": Buffer.from(JSON.stringify(CHALLENGE)).toString("base64") } });
   return new Response(JSON.stringify({ paid: true }), { status: 200, headers: { "content-type": "application/json" } });
 };
-// Ровно композиция из README: платёжная обёртка v2 с настоящей EVM-схемой и ключом, поверх неё guard.
+// Ровно композиция из README: платёжная обёртка v2 с настоящей EVM-схемой и mock signer, поверх неё guard.
 const account = privateKeyToAccount(generatePrivateKey()); let signs = 0;
 const spy = new Proxy(account, { get: (t, k) => k === "signTypedData" ? (...a) => { signs++; return t.signTypedData(...a); } : t[k] });
 const paying = wrapFetchWithPaymentFromConfig(mockFetch, { schemes: [{ network: "eip155:8453", client: new ExactEvmScheme(spy) }] });
@@ -180,7 +199,7 @@ if (r.status !== 200 || !j.paid) throw new Error("safe: ожидался 200 {pa
 if (!(good.length === 2 && good[0].paid === false && good[1].paid === true)) throw new Error("ожидался цикл 402 → подписанный повтор, получено " + JSON.stringify(good));
 if (signs !== 1) throw new Error("ожидалась ровно одна подпись, было " + signs);
 console.log("README COMPOSITION OK signs=" + signs);`);
-  assert.match(run("readme.mjs"), /README COMPOSITION OK signs=1/);
+  assert.match(run("example/readme.mjs"), /README COMPOSITION OK signs=1/);
 });
 
 test("ДОСЛОВНЫЙ код из README (первый js-блок, без изменений) исполняется: avoid → warn «blocked», 0 платежей; safe → 402 → подписанный повтор", () => {
@@ -197,7 +216,7 @@ const MODE = process.env.MODE; const log = []; const warns = [];
 const CHALLENGE = { x402Version: 2, accepts: [{ scheme: "exact", network: "eip155:8453", amount: "10000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x7f5f784Ba98cEcFC0bA4336f0E48222A3d4d69a8", resource: { url: "https://some-x402-service.example/api" }, maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] };
 globalThis.fetch = async (input, init = {}) => {
   const u = String(input?.url ?? input); const h = Object.fromEntries(new Headers(init.headers ?? input?.headers ?? {}).entries());
-  if (u.startsWith("https://pulsefeed.dev/verify?endpoint=")) return new Response(JSON.stringify(MODE === "avoid" ? { endpoint: u, known: true, verdict: "avoid", flags: ["honeypot"] } : { endpoint: u, known: true, verdict: "safe", score: 95 }), { status: 200, headers: { "content-type": "application/json" } });
+  if (u.startsWith("https://pulsefeed.dev/verify?endpoint=")) return new Response(JSON.stringify(MODE === "avoid" ? { endpoint: u, known: true, verdict: "avoid", flags: ["honeypot"] } : { endpoint: new URL(u).searchParams.get("endpoint"), known: true, probed: true, live: true, verdict: "safe", score: 95, band: "verified", verifiedEvidence: true, verifiedReceiverAt: new Date().toISOString(), verifiedPayTo: "0x1111111111111111111111111111111111111111", verifiedNetwork: "base", riskLevel: "clean", flags: [], lastChecked: new Date().toISOString(), freshness: {stale:false, reason:null}, receiverProfile: "established" }), { status: 200, headers: { "content-type": "application/json" } });
   const paid = !!(h["payment-signature"] || h["x-payment"]); log.push({ url: u, paid });
   if (!paid) return new Response(JSON.stringify(CHALLENGE), { status: 402, headers: { "content-type": "application/json", "PAYMENT-REQUIRED": Buffer.from(JSON.stringify(CHALLENGE)).toString("base64") } });
   return new Response(JSON.stringify({ paid: true }), { status: 200, headers: { "content-type": "application/json" } });
@@ -205,12 +224,12 @@ globalThis.fetch = async (input, init = {}) => {
 console.warn = (...a) => warns.push(a.map(String).join(" "));
 process.on("exit", () => process.stdout.write("RESULT " + JSON.stringify({ log, warns }) + "\\n"));
 `;
-  writeFileSync(join(dir, "readme-literal.mjs"), prelude + code);
+  writeFileSync(join(exampleDir, "readme-literal.mjs"), prelude + code);
   const parse = out => JSON.parse(out.match(/RESULT (.*)/)[1]);
-  const avoid = parse(execFileSync(process.execPath, ["readme-literal.mjs"], { cwd: dir, encoding: "utf8", timeout: 60_000, env: { ...process.env, MODE: "avoid" } }));
+  const avoid = parse(execFileSync(process.execPath, ["example/readme-literal.mjs"], { cwd: dir, encoding: "utf8", timeout: 60_000, env: { ...process.env, MODE: "avoid" } }));
   assert.deepEqual(avoid.log, [], "при avoid к сервису ушёл запрос: " + JSON.stringify(avoid.log));
   assert.equal(avoid.warns.length, 1); assert.match(avoid.warns[0], /^blocked: avoid honeypot$/);
-  const safe = parse(execFileSync(process.execPath, ["readme-literal.mjs"], { cwd: dir, encoding: "utf8", timeout: 60_000, env: { ...process.env, MODE: "safe" } }));
+  const safe = parse(execFileSync(process.execPath, ["example/readme-literal.mjs"], { cwd: dir, encoding: "utf8", timeout: 60_000, env: { ...process.env, MODE: "safe" } }));
   assert.deepEqual(safe.warns, []);
   assert.deepEqual(safe.log.map(l => l.paid), [false, true], "ожидался 402 → подписанный повтор: " + JSON.stringify(safe.log));
   assert.ok(safe.log.every(l => l.url === "https://some-x402-service.example/api"));

@@ -45,20 +45,21 @@ const v = await verify("https://some-x402-service.example/api");
 
 ```js
 guardFetch(paying, {
-  block: ["avoid"],        // verdicts that block payment (default: ["avoid"])
-  onUnknown: "allow",      // endpoint not in PulseFeed's index (default: "allow")
-  onError: "allow",        // PulseFeed unreachable → fail-open by default; "block" to fail closed
+  block: ["avoid"],        // optional additional blocks
   timeoutMs: 5000,
   onDecision: (d) => console.log(d.decision, d.reason, d.url),
   fetchImpl: fetch,        // the fetch used to reach PulseFeed (for tests / custom environments)
 });
 ```
 
-The payment fetch is **never called** for a blocked endpoint; `PaymentBlockedError.trust` carries the full verdict. A blocking verdict blocks regardless of `known`; `block: ["unknown"]` blocks endpoints PulseFeed has never seen. If PulseFeed itself is unreachable or answers with something that is not a verdict, `verify()` throws `PulseFeedUnavailableError` and `guardFetch` applies `onError` alone (`"allow"` pays, `"block"` throws `PaymentBlockedError` with `reason: "verify-error"`); `block` and `onUnknown` only apply to a healthy PulseFeed answer.
+The guard calls the wrapped fetch only for a fresh, receiver-bound Verified result for the requested endpoint. Incomplete legacy responses, registry errors and unknown or risky results block. Explicit legacy `onError: "allow"` and `onUnknown: "allow"` no longer relax this requirement. `verify()` keeps throwing `PulseFeedUnavailableError` on a failed check. `guardFetch()` reports a block via `onDecision` and throws `PaymentBlockedError`. The paying client still validates the terms of the actual offer before signing.
+
 
 ## How it works
 
-`GET https://pulsefeed.dev/verify?endpoint=<url>` returns PulseFeed's cached verdict — liveness, trust score, scam/anomaly flags, on-chain receiver profile — from a daily independent re-audit of the x402 endpoint population. `GET /trust?endpoint=<url>` is the live check; both are free.
+`GET https://pulsefeed.dev/verify?endpoint=<url>` returns PulseFeed's cached verdict — liveness, trust score, scam/anomaly flags, on-chain receiver profile — from a daily independent re-audit of the x402 endpoint population. `GET /trust?endpoint=<url>` is the live check; the registry check is free and the live check costs 0.004 USDC.
+
+When wrapping a payment fetch, supply the original recovery key as a plain record, Headers, tuples or Request. Guard preserves it across the authorized retry. If you use x402-fetch 1.2.0 directly without Guard, pass the header as a plain object. Never generate another authorization for recovery.
 
 ## Development
 
