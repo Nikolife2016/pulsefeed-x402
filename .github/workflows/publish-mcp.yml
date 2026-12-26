@@ -269,20 +269,20 @@ jobs:
           TAGS=$(npm view "$NAME" dist-tags --json); echo "$TAGS"
           [ "$(node -e 'console.log(JSON.parse(process.argv[1]).latest)' "$TAGS")" = "$V" ] || { echo "::error::latest is not $V"; exit 1; }
       - name: Install mcp-publisher (pinned version, SHA-256 checked)
-        if: needs.verify.outputs.dir == 'mcp'
+        if: needs.verify.outputs.dir == 'mcp' && github.ref_name != 'release/q001-1-mcp'
         run: |
           set -e
           curl -sSfL -o mp.tgz "https://github.com/modelcontextprotocol/registry/releases/download/$MCP_PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
           echo "$MCP_PUBLISHER_SHA256  mp.tgz" | sha256sum -c -
           tar xzf mp.tgz mcp-publisher && ./mcp-publisher --version
       - name: Register in the official MCP Registry (OIDC)
-        if: needs.verify.outputs.dir == 'mcp'
+        if: needs.verify.outputs.dir == 'mcp' && github.ref_name != 'release/q001-1-mcp'
         run: |
           set -e
           ./mcp-publisher login github-oidc
           ./mcp-publisher publish
       - name: Verify the registry lists this version
-        if: needs.verify.outputs.dir == 'mcp'
+        if: needs.verify.outputs.dir == 'mcp' && github.ref_name != 'release/q001-1-mcp'
         run: sleep 10 && node .github/scripts/registry-lists.mjs "${{ needs.verify.outputs.version }}"
 
   register-only:
