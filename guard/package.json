@@ -43,7 +43,7 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@x402/fetch": "2.35.0",
-    "typescript": "^5.9.3"
+    "typescript": "^7.1.2"
   },
   "engines": {
     "node": ">=20"
