@@ -6,11 +6,11 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { safeFetch, SsrfBlocked } from "./ssrfGuard.js";
 import { paymentAdvice } from "./paymentAdvice.js";
-import { parseChallenge, decodePaymentRequiredHeader } from "./x402Challenge.js";
+import { parseChallenge, decodePaymentRequiredHeader, readChallengeBody, ChallengeBodyTooLarge } from "./x402Challenge.js";
 
 const BASE = process.env.PULSEFEED_URL || "https://pulsefeed.dev";
 
-const server = new McpServer({ name: "pulsefeed-x402", version: "1.1.1" });
+const server = new McpServer({ name: "pulsefeed-x402", version: "1.1.2" });
 
 // Инструменты без аргументов: схема «объект без свойств и БЕЗ дополнительных» — как у живого сервера
 // (пустая raw-shape давала бы {type:"object",properties:{}} без additionalProperties, и контракт расходился бы).
@@ -77,7 +77,7 @@ server.registerTool(
           let bodyError: string | null = null;
           if (!offers.length) {
             let b: unknown = null;
-            try { b = await res.json(); } catch (e: any) { bodyError = ctrl.signal.aborted || e?.name === "AbortError" ? "timeout while reading the 402 body" : "402 body is not JSON"; }
+            try { b = await readChallengeBody(res); } catch (e: any) { bodyError = ctrl.signal.aborted || e?.name === "AbortError" ? "timeout while reading the 402 body" : e instanceof ChallengeBodyTooLarge ? e.message : "402 body is not JSON"; }
             offers = parseChallenge(b); if (offers.length) source = "body";
           } else { res.body?.cancel().catch(() => {}); }
           out.valid = offers.length > 0;

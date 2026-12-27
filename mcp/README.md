@@ -55,3 +55,7 @@ npm test               # packs a tarball, installs it in a clean directory as a 
 ## Licence
 
 MIT
+
+### Network and local access
+
+The CLI uses standard input/output for MCP. Tool calls can send the supplied endpoint URL or package name to the PulseFeed API. The endpoint check can also make a read-only HTTP request to the supplied public endpoint. Do not include credentials or private URLs in tool inputs. Set `PULSEFEED_URL` only to a backend you trust. The packaged tools do not read arbitrary local files. The 402 response body is limited to 256 KiB after decompression.

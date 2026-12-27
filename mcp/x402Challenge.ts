@@ -35,3 +35,30 @@ export function decodePaymentRequiredHeader(value: string | null | undefined): u
   if (!value || typeof value !== "string") return null;
   try { const j = JSON.parse(Buffer.from(value.trim(), "base64").toString("utf8")); return j && typeof j === "object" && !Array.isArray(j) ? j : null; } catch { return null; }
 }
+
+// Limit the decompressed response before parsing data controlled by a remote endpoint.
+export class ChallengeBodyTooLarge extends Error {}
+const MAX_CHALLENGE_BYTES = 256 * 1024;
+
+export async function readChallengeBody(response: Response): Promise<unknown> {
+  if (!response.body) return null;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let body = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_CHALLENGE_BYTES) {
+        void reader.cancel().catch(() => {});
+        throw new ChallengeBodyTooLarge("402 response exceeds 256 KiB");
+      }
+      body += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(body + decoder.decode());
+  } finally {
+    reader.releaseLock();
+  }
+}

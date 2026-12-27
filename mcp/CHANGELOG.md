@@ -1,3 +1,8 @@
+## 1.1.2
+
+- Update the MCP SDK, x402 schema, Undici, and Zod. Lock the audited dependency graph for npm installs.
+- Cap remote payment challenge bodies at 256 KiB.
+
 # pulsefeed-x402-mcp — changelog
 
 Versioning policy: a new public tool or a new field in a tool's output is a **minor** release; a fix that

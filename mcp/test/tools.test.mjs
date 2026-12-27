@@ -77,7 +77,7 @@ const sameSchema = (a, b) => canon(a) === canon(b);
 test("тарбол: РОВНО dist/{index,ssrfGuard,x402Challenge}.js, README, CHANGELOG, LICENSE и package.json — ничего лишнего", () => {
   const list = execFileSync("tar", ["-tzf", tgz], { encoding: "utf8" }).split("\n").filter(Boolean).sort();
   const nonDist = list.filter(f => !f.startsWith("package/dist/"));
-  assert.deepEqual(nonDist, ["package/CHANGELOG.md", "package/LICENSE", "package/README.md", "package/package.json"]);
+  assert.deepEqual(nonDist, ["package/CHANGELOG.md", "package/LICENSE", "package/README.md", "package/npm-shrinkwrap.json", "package/package.json"]);
   assert.deepEqual(list.filter(f => f.startsWith("package/dist/")), ["package/dist/index.js", "package/dist/paymentAdvice.js", "package/dist/ssrfGuard.js", "package/dist/x402Challenge.js"]);
 });
 
@@ -462,3 +462,23 @@ test("отрицательный контроль снимка: лишний и�
 });
 
 process.on("exit", () => { try { rmSync(consumer, { recursive: true, force: true }); if (!process.env.PKG_TGZ && existsSync(tgz)) rmSync(tgz); } catch {} });
+
+test("installed challenge body reader enforces a byte budget for streamed JSON", async () => {
+  const { readChallengeBody, ChallengeBodyTooLarge } = await import(join(consumer, "node_modules", "pulsefeed-x402-mcp", "dist", "x402Challenge.js"));
+  const response = new Response(JSON.stringify({ example: "цена" }));
+  assert.deepEqual(await readChallengeBody(response), { example: "цена" });
+  const encoder = new TextEncoder();
+  const budget = 256 * 1024;
+  const exact = JSON.stringify("a".repeat(budget - 2));
+  assert.equal((await readChallengeBody(new Response(exact))).length, budget - 2);
+  let cancelled = false;
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode(exact));
+      controller.enqueue(encoder.encode(" "));
+    },
+    cancel() { cancelled = true; },
+  });
+  await assert.rejects(readChallengeBody(new Response(stream)), ChallengeBodyTooLarge);
+  assert.equal(cancelled, true);
+});
