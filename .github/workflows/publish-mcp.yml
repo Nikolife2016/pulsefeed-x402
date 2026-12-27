@@ -156,7 +156,7 @@ jobs:
           if [ "$DIR" = mcp ]; then cmp mcp/package-lock.json mcp/npm-shrinkwrap.json; fi
           python3 -B .github/security/gate.py --lock "$DIR=$DIR/package-lock.json" --exceptions .github/security/exceptions.json
       - name: Install (lockfile, dev included) and build once
-        if: steps.meta.outputs.mode == 'rehearse' || steps.meta.outputs.mode == 'publish'
+        if: steps.meta.outputs.mode != 'register-only'
         working-directory: ${{ steps.meta.outputs.dir }}
         run: |
           set -e
@@ -165,7 +165,7 @@ jobs:
           npm run build
           ls dist/*.js >/dev/null
       - name: Pack the artefact that will be published
-        if: steps.meta.outputs.mode == 'rehearse' || steps.meta.outputs.mode == 'publish'
+        if: steps.meta.outputs.mode != 'register-only'
         working-directory: ${{ steps.meta.outputs.dir }}
         run: |
           set -e
@@ -175,7 +175,7 @@ jobs:
           tar -tzf "${{ steps.meta.outputs.tgz }}" | grep -q "package/LICENSE" || { echo "::error::tarball lacks LICENSE"; exit 1; }
           git status --porcelain | grep -v -E "(^|/)(pack.json|integrity.txt|.*\.tgz)$" | grep . && { echo "::error::build left the checkout dirty"; exit 1; } || echo "checkout clean after build"
       - name: Acceptance test against the tarball (installed as a consumer would)
-        if: steps.meta.outputs.mode == 'rehearse' || steps.meta.outputs.mode == 'publish'
+        if: steps.meta.outputs.mode != 'register-only'
         working-directory: ${{ steps.meta.outputs.dir }}
         env:
           PKG_TGZ: ${{ github.workspace }}/${{ steps.meta.outputs.dir }}/${{ steps.meta.outputs.tgz }}
