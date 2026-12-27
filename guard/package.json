@@ -41,9 +41,9 @@
     "test": "node --test test/consumer.test.mjs"
   },
   "devDependencies": {
-    "typescript": "^5.9.3",
     "@types/node": "^24.0.0",
-    "@x402/fetch": "^2.26.0"
+    "@x402/fetch": "2.35.0",
+    "typescript": "^5.9.3"
   },
   "engines": {
     "node": ">=20"

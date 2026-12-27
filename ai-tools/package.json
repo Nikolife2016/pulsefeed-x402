@@ -45,9 +45,9 @@
     "test": "node --test test/consumer.test.mjs"
   },
   "peerDependencies": {
-    "zod": ">=3 <5",
+    "@langchain/core": ">=0.2 <2",
     "ai": ">=3 <8",
-    "@langchain/core": ">=0.2 <2"
+    "zod": ">=3 <5"
   },
   "peerDependenciesMeta": {
     "ai": {
@@ -60,7 +60,7 @@
   "devDependencies": {
     "@langchain/core": "^1.2.12",
     "typescript": "^5.9.0",
-    "zod": "^3.25.0"
+    "zod": "4.6.7"
   },
   "engines": {
     "node": ">=20"
