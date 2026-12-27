@@ -1,0 +1,8 @@
+{
+  "version": "1.1.2",
+  "integrity": "sha512-w6VNKnoIet4foa46d6Sy2S6LNnER/3/XFZkURJVUM2ygoHzKixOYWml3eKtXuql+8zrHO/MZSGzcemjjYk+F1A==",
+  "sha": "243d70556470e5674ad161e0d2debc318f00fee7",
+  "workflowSha256": "65c29ad464109a18864fa50bd4881ed1052c1f3a49cbad451f2d2ad25fa0729d",
+  "acceptedBy": "PulseFeed Marketplace security release",
+  "acceptedAt": "2026-12-27T08:01:05.375067+00:00"
+}
