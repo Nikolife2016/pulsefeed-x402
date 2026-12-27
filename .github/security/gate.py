@@ -54,6 +54,7 @@ def lock_graph(path, installed=None):
         for field in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
             require(direct.get(field, {}) == packages[""].get(field, {}), f"manifest/lock mismatch: {path}")
     ignored = set()
+    nested_absent = False
     for key, entry in packages.items():
         if not key:
             continue
@@ -65,12 +66,22 @@ def lock_graph(path, installed=None):
             if not manifest.is_file() and (entry.get("optional") or entry.get("dev")):
                 ignored.add(key)
                 continue
+            if not manifest.is_file() and key.count("node_modules/") > 1:
+                ignored.add(key)
+                nested_absent = True
+                continue
             require(manifest.is_file(), f"required installed package missing: {key}")
             desc = load(manifest)
             require(pair(desc.get("name"), desc.get("version")) == (name, version),
                     f"installed version differs from lock: {key}")
         groups["dev" if entry.get("dev") else "runtime"].add((name, version))
     if installed is not None:
+        if nested_absent:
+            # Consumer locks can retain non-installed entries from published shrinkwraps.
+            # npm must still prove that the effective runtime has no missing required dependency.
+            result = subprocess.run(["npm", "ls", "--all", "--omit=dev", "--json"],
+                                    cwd=installed, capture_output=True, timeout=45, check=False)
+            require(result.returncode == 0, "npm reports an incomplete or invalid runtime tree")
         actual = set()
         for m in (installed / "node_modules").rglob("package.json"):
             key = str(m.parent.relative_to(installed))
@@ -180,16 +191,24 @@ def osv_details(identity):
     if record.get("withdrawn"):
         return None
     canonical = next((a for a in [identity, *record.get("aliases", [])] if GHSA.fullmatch(a)), None)
+    severity = str(record.get("database_specific", {}).get("severity", "")).lower()
+    url = f"https://osv.dev/vulnerability/{identity}"
     if canonical:
-        advisory = request(f"{GITHUB}/{canonical}")
-        require(advisory.get("ghsa_id") == canonical, "GitHub advisory identity mismatch")
-        if advisory.get("withdrawn_at"):
-            return None
-        severity = advisory.get("severity")
+        # OSV mirrors the reviewed GHSA record. This avoids depending on the low
+        # anonymous GitHub API quota for data already supplied by that record.
+        if identity != canonical:
+            record = request(f"{OSV}/vulns/{canonical}")
+            require(record.get("id") == canonical, "GitHub advisory mirror identity mismatch")
+            if record.get("withdrawn"):
+                return None
+            severity = str(record.get("database_specific", {}).get("severity", "")).lower()
+        if not record.get("database_specific", {}).get("github_reviewed") or severity not in SEVERITY:
+            advisory = request(f"{GITHUB}/{canonical}")
+            require(advisory.get("ghsa_id") == canonical, "GitHub advisory identity mismatch")
+            if advisory.get("withdrawn_at"):
+                return None
+            severity = advisory.get("severity")
         url = f"https://github.com/advisories/{canonical}"
-    else:
-        severity = record.get("database_specific", {}).get("severity", "").lower()
-        url = f"https://osv.dev/vulnerability/{identity}"
     require(severity in SEVERITY, f"severity unavailable: {identity}")
     return canonical or identity, severity, url
 
@@ -213,6 +232,7 @@ def scan(pairs):
 
 def report(graphs, findings, exceptions, today):
     ranks = dict(low=0, moderate=1, medium=1, high=2, critical=3)
+    require(isinstance(exceptions, list), "invalid advisory exception list")
     allowed = {}
     for rule in exceptions:
         name, version = pair(rule["package"], rule["version"])
