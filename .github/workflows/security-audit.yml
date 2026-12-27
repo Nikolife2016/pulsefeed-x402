@@ -1,0 +1,88 @@
+name: Dependency security
+
+on:
+  pull_request:
+    paths:
+      - '**/package*.json'
+      - '**/npm-shrinkwrap.json'
+      - '.github/security/**'
+      - '.github/workflows/security-audit.yml'
+      - '.github/workflows/publish*.yml'
+  push:
+    branches: [master]
+    paths:
+      - '**/package*.json'
+      - '**/npm-shrinkwrap.json'
+      - '.github/security/**'
+      - '.github/workflows/security-audit.yml'
+      - '.github/workflows/publish*.yml'
+  schedule:
+    - cron: '31 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-security-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+      - uses: actions/checkout@v4
+        with:
+          repository: Nikolife2016/mcp-drift-action
+          ref: v3.0.1
+          path: security-action
+          persist-credentials: false
+      - name: Validate the gate and take public npm installation inventories
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd .github/security && python3 -B -m unittest -v)
+          cmp mcp/package-lock.json mcp/npm-shrinkwrap.json
+          for name in pulsefeed-x402-mcp pulsefeed-x402-guard pulsefeed-x402-ai-tools x402-payable; do
+            dest="$RUNNER_TEMP/security-$name"
+            mkdir "$dest"
+            printf '{"private":true}\n' > "$dest/package.json"
+            npm install --prefix "$dest" --ignore-scripts --omit=dev --no-audit --no-fund "$name@latest"
+          done
+      - name: Compare exact versions with npm and OSV advisories
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -B .github/security/gate.py \
+            --lock mcp=mcp/npm-shrinkwrap.json \
+            --lock guard=guard/package-lock.json \
+            --lock ai-tools=ai-tools/package-lock.json \
+            --empty lint=lint/package.json \
+            --installed "npm-mcp=$RUNNER_TEMP/security-pulsefeed-x402-mcp" \
+            --installed "npm-guard=$RUNNER_TEMP/security-pulsefeed-x402-guard" \
+            --installed "npm-ai-tools=$RUNNER_TEMP/security-pulsefeed-x402-ai-tools" \
+            --installed "npm-lint=$RUNNER_TEMP/security-x402-payable" \
+            --action released-action=security-action \
+            --inventory netcup-recorded-runtime=.github/security/netcup-npm.json \
+            --exceptions .github/security/exceptions.json \
+            --output "$RUNNER_TEMP/dependency-security.json" || rc=$?
+          STATE=$(jq -r .state "$RUNNER_TEMP/dependency-security.json")
+          {
+            echo "### Dependency security: $STATE"
+            jq -r 'if .error then "- \(.error)" else "- Exact pairs: \(.pairs)", ("- " + (.graphs|to_entries[]| "\(.key): runtime \(.value.runtime), dev \(.value.dev)")), (.findings[]|"- \(.severity): \(.name)@\(.version) \(.advisory) (\(.scopes|join(", ")))") end' "$RUNNER_TEMP/dependency-security.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -ne 0 ]; then echo "::error::Dependency gate $STATE; see run summary."; fi
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dependency-security
+          path: ${{ runner.temp }}/dependency-security.json
+          if-no-files-found: ignore
+          retention-days: 7

@@ -119,7 +119,7 @@ jobs:
           EXISTS=$(node -e 'const v=JSON.parse(process.argv[1]); const a=Array.isArray(v)?v:[v]; console.log(a.includes(process.argv[2])?"yes":"no")' "$VERSIONS" "$V")
           if [ "$MODE" = "register-only" ]; then
             [ "$EXISTS" = "yes" ] || { echo "::error::register-only: $NAME@$V is not on npm"; exit 1; }
-          else
+          elif [ "$MODE" != "verify-only" ]; then
             [ "$EXISTS" = "no" ] || { echo "::error::$NAME@$V already exists on npm — bump the version"; exit 1; }
           fi
           # Lockfile и server.json обязаны нести ту же версию — источник версии один.
@@ -148,6 +148,13 @@ jobs:
           WF=$(sha256sum .github/workflows/publish-mcp.yml | cut -d' ' -f1)
           [ "$A_WF" = "$WF" ] || { echo "::error::this workflow ($WF) is not the one accepted ($A_WF)"; exit 1; }
           echo "acceptance binds sha $A_SHA (this commit: $GITHUB_SHA), workflow $WF, version $V; accepted by $(node -p "require('./$F').acceptedBy") on $(node -p "require('./$F').acceptedAt")"
+      - name: Block release for unsafe or incomplete dependency graphs
+        env:
+          DIR: ${{ steps.meta.outputs.dir }}
+        run: |
+          set -euo pipefail
+          if [ "$DIR" = mcp ]; then cmp mcp/package-lock.json mcp/npm-shrinkwrap.json; fi
+          python3 -B .github/security/gate.py --lock "$DIR=$DIR/package-lock.json" --exceptions .github/security/exceptions.json
       - name: Install (lockfile, dev included) and build once
         if: steps.meta.outputs.mode != 'register-only'
         working-directory: ${{ steps.meta.outputs.dir }}
@@ -174,6 +181,17 @@ jobs:
           PKG_TGZ: ${{ github.workspace }}/${{ steps.meta.outputs.dir }}/${{ steps.meta.outputs.tgz }}
           PKG_TEST_LOG: ${{ github.workspace }}/${{ steps.meta.outputs.dir }}/acceptance-exchange.jsonl
         run: npm test
+      - name: Scan the runtime graph installed from the exact release archive
+        if: steps.meta.outputs.mode != 'register-only'
+        env:
+          DIR: ${{ steps.meta.outputs.dir }}
+          TGZ: ${{ steps.meta.outputs.tgz }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/candidate-install"
+          printf '{"private":true}\n' > "$RUNNER_TEMP/candidate-install/package.json"
+          npm install --prefix "$RUNNER_TEMP/candidate-install" --ignore-scripts --omit=dev --no-audit "$PWD/$DIR/$TGZ"
+          python3 -B .github/security/gate.py --installed "release=$RUNNER_TEMP/candidate-install" --exceptions .github/security/exceptions.json
       - name: Rehearse the publish command itself (npm publish --dry-run on the same tarball path shape)
         if: steps.meta.outputs.mode != 'register-only'
         working-directory: ${{ steps.meta.outputs.dir }}

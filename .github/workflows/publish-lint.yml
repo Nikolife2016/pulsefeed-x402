@@ -14,6 +14,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "24", registry-url: "https://registry.npmjs.org" }
       - run: npm install -g npm@11.7.0
+      - run: python3 -B .github/security/gate.py --empty lint=lint/package.json --exceptions .github/security/exceptions.json
       - working-directory: lint
         run: |
           V=$(node -p "require('./package.json').version")
