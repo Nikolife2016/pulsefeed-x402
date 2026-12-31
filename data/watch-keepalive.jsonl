@@ -5614,3 +5614,11 @@
 {"ts":"2026-12-30T19:54:18.502Z","date":"2026-12-30","group":"control","path":"trust/history","present":false,"calls30d":null,"lastCalledAt":null}
 {"ts":"2026-12-30T19:54:18.502Z","date":"2026-12-30","group":"control","path":"trust/dataset","present":false,"calls30d":null,"lastCalledAt":null}
 {"ts":"2026-12-30T19:54:18.502Z","date":"2026-12-30","group":"control","path":"data/full","present":false,"calls30d":null,"lastCalledAt":null}
+{"ts":"2026-12-31T01:18:37.508Z","date":"2026-12-31","group":"test","path":"pulse","present":false,"calls30d":null,"lastCalledAt":null}
+{"ts":"2026-12-31T01:18:37.508Z","date":"2026-12-31","group":"test","path":"whales","present":false,"calls30d":null,"lastCalledAt":null}
+{"ts":"2026-12-31T01:18:37.508Z","date":"2026-12-31","group":"test","path":"flow","present":false,"calls30d":null,"lastCalledAt":null}
+{"ts":"2026-12-31T01:18:37.508Z","date":"2026-12-31","group":"test","path":"momentum","present":false,"calls30d":null,"lastCalledAt":null}
+{"ts":"2026-12-31T01:18:37.508Z","date":"2026-12-31","group":"control","path":"trust","present":false,"calls30d":null,"lastCalledAt":null}
+{"ts":"2026-12-31T01:18:37.508Z","date":"2026-12-31","group":"control","path":"trust/history","present":false,"calls30d":null,"lastCalledAt":null}
+{"ts":"2026-12-31T01:18:37.508Z","date":"2026-12-31","group":"control","path":"trust/dataset","present":false,"calls30d":null,"lastCalledAt":null}
+{"ts":"2026-12-31T01:18:37.508Z","date":"2026-12-31","group":"control","path":"data/full","present":false,"calls30d":null,"lastCalledAt":null}
